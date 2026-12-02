@@ -34,15 +34,43 @@ function indeks(miesiac, dzien, godzina) {
   return -1;
 }
 
+/** Usuwa UTF-8 BOM, ktory czesto dokladaja polskie eksporty z Excela i portali OSD. */
+const bezBom = (tekst) => String(tekst ?? '').replace(/^\uFEFF/, '');
+
+/** Dzieli wiersz CSV po separatorze, szanujac cudzyslowy (np. "0,317" przy separatorze ","). */
+function rozdzielWiersz(linia, separator) {
+  const komorki = [];
+  let biezaca = '';
+  let wCudzyslowie = false;
+  for (let i = 0; i < linia.length; i++) {
+    const znak = linia[i];
+    if (znak === '"') {
+      if (wCudzyslowie && linia[i + 1] === '"') {
+        biezaca += '"';
+        i += 1;
+      } else {
+        wCudzyslowie = !wCudzyslowie;
+      }
+    } else if (znak === separator && !wCudzyslowie) {
+      komorki.push(biezaca.trim());
+      biezaca = '';
+    } else {
+      biezaca += znak;
+    }
+  }
+  komorki.push(biezaca.trim());
+  return komorki;
+}
+
 /**
  * Separator to ten znak, ktory daje ten sam, wiekszy od jednego, podzial w kazdym wierszu.
  * Kolejnosc ma znaczenie: przecinek sprawdzamy ostatni, bo w polskich plikach czesciej
  * bywa przecinkiem dziesietnym niz separatorem kolumn.
  */
 export function wykryjSeparator(tekst) {
-  const linie = tekst.split(/\r?\n/).filter((l) => l.trim()).slice(0, 12);
+  const linie = bezBom(tekst).split(/\r?\n/).filter((l) => l.trim()).slice(0, 12);
   for (const kandydat of [';', '\t', '|', ',']) {
-    const podzialy = linie.map((l) => l.split(kandydat).length);
+    const podzialy = linie.map((l) => rozdzielWiersz(l, kandydat).length);
     if (podzialy[0] > 1 && podzialy.every((p) => p === podzialy[0])) return kandydat;
   }
   return ';';
@@ -50,10 +78,11 @@ export function wykryjSeparator(tekst) {
 
 /** Tekst pliku -> { separator, naglowki, wiersze }. Gdy naglowka nie ma, nazywamy kolumny. */
 export function parsujTekst(tekst) {
-  const separator = wykryjSeparator(tekst);
-  const linie = tekst.split(/\r?\n/).filter((l) => l.trim());
+  const czysty = bezBom(tekst);
+  const separator = wykryjSeparator(czysty);
+  const linie = czysty.split(/\r?\n/).filter((l) => l.trim());
   if (!linie.length) throw new BladImportu('Plik jest pusty.');
-  const komorki = linie.map((l) => l.split(separator).map((k) => k.trim().replace(/^"|"$/g, '')));
+  const komorki = linie.map((l) => rozdzielWiersz(l, separator));
   const pierwszy = komorki[0];
   const bezNaglowka = pierwszy.some((k) => czytajDate(k) !== null);
   const naglowki = bezNaglowka ? pierwszy.map((_, i) => `kolumna ${i + 1}`) : pierwszy;
@@ -62,22 +91,54 @@ export function parsujTekst(tekst) {
 }
 
 /**
- * Data z komorki. Obslugiwane ksztalty: 2025-08-01 00:00 (takze z T, sekundami i strefa),
- * 01.08.2025 00:00, 01/08/2025 00:00 oraz sama data bez godziny.
+ * Data z komorki. Obslugiwane ksztalty: 2025-08-01 00:00 (takze z T, sekundami,
+ * jednocyfrowa godzina 1:00, 24:00 i strefa), 01.08.2025 00:00, 01/08/2025 00:00
+ * oraz sama data bez godziny.
  */
 export function czytajDate(komorka) {
   const s = String(komorka ?? '').trim();
-  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2}))?/);
+  let wynik = null;
   if (m) {
-    return {
-      rok: +m[1], miesiac: +m[2], dzien: +m[3], godzina: +(m[4] ?? 0), minuta: +(m[5] ?? 0),
+    wynik = {
+      rok: +m[1], miesiac: +m[2], dzien: +m[3],
+      godzina: +(m[4] ?? 0), minuta: +(m[5] ?? 0), maGodzine: m[4] !== undefined,
     };
+  } else {
+    m = s.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})(?:[T ](\d{1,2}):(\d{2}))?/);
+    if (m) {
+      wynik = {
+        rok: +m[3], miesiac: +m[2], dzien: +m[1],
+        godzina: +(m[4] ?? 0), minuta: +(m[5] ?? 0), maGodzine: m[4] !== undefined,
+      };
+    }
   }
-  m = s.match(/^(\d{2})[./](\d{2})[./](\d{4})(?:[T ](\d{2}):(\d{2}))?/);
+  if (!wynik) return null;
+  if (wynik.miesiac < 1 || wynik.miesiac > 12 || wynik.dzien < 1 || wynik.dzien > 31
+    || wynik.godzina < 0 || wynik.godzina > 24 || wynik.minuta < 0 || wynik.minuta > 59) {
+    return null;
+  }
+  return wynik;
+}
+
+/**
+ * Osobna kolumna z godzina (czesta w eksportach Tauron eLicznik, Energa, PGE):
+ * "01:00", "1:00", "24:00", "1", "00:00-01:00", "01-02".
+ */
+export function czytajGodzine(komorka) {
+  const s = String(komorka ?? '').trim();
+  if (!s) return null;
+  let m = s.match(/^(\d{1,2}):(\d{2})(?::\d{2})?(?:\s*[-–]\s*\d{1,2}:\d{2})?$/);
   if (m) {
-    return {
-      rok: +m[3], miesiac: +m[2], dzien: +m[1], godzina: +(m[4] ?? 0), minuta: +(m[5] ?? 0),
-    };
+    const godzina = +m[1];
+    const minuta = +m[2];
+    if (godzina >= 0 && godzina <= 24 && minuta >= 0 && minuta <= 59) return { godzina, minuta };
+    return null;
+  }
+  m = s.match(/^(\d{1,2})(?:\s*[-–]\s*\d{1,2})?$/);
+  if (m) {
+    const godzina = +m[1];
+    if (godzina >= 0 && godzina <= 24) return { godzina, minuta: 0 };
   }
   return null;
 }
@@ -90,7 +151,8 @@ export function czytajLiczbe(komorka) {
   return Number.isFinite(v) ? v : NaN;
 }
 
-const NAGLOWEK_DATY = /data|czas|time|date|okres|godzin|dzien|timestamp/i;
+const NAGLOWEK_DATY = /data|czas|time|date|okres|dzien|timestamp/i;
+const NAGLOWEK_GODZINY = /godzin|hour|czas|time/i;
 const NAGLOWEK_ENERGII = /kwh|zu[zż]yc|pob[oó]r|energia|wolumen|ilo[sś][cć]/i;
 const NAGLOWEK_MOCY = /\bkw\b|moc/i;
 
@@ -102,6 +164,8 @@ export function proponujKolumny(naglowki, wiersze) {
   const probka = wiersze.slice(0, 20);
   const wygladaNaDate = (i) => probka.filter((w) => czytajDate(w[i]) !== null).length
     > probka.length / 2;
+  const wygladaNaGodzine = (i) => probka.filter((w) => czytajGodzine(w[i]) !== null).length
+    > probka.length / 2;
   const wygladaNaLiczbe = (i) => probka.filter((w) => {
     const v = czytajLiczbe(w[i]);
     return v !== null && Number.isFinite(v);
@@ -110,37 +174,88 @@ export function proponujKolumny(naglowki, wiersze) {
   let data = naglowki.findIndex((n) => NAGLOWEK_DATY.test(n));
   if (data < 0 || !wygladaNaDate(data)) data = naglowki.findIndex((_, i) => wygladaNaDate(i));
 
-  let wartosc = naglowki.findIndex((n, i) => NAGLOWEK_ENERGII.test(n) && i !== data);
-  if (wartosc < 0) wartosc = naglowki.findIndex((n, i) => NAGLOWEK_MOCY.test(n) && i !== data);
+  // Jesli kolumna z data nie zawiera godziny, szukamy osobnej kolumny z godzina.
+  const dataMaGodzine = data >= 0
+    && probka.some((w) => czytajDate(w[data])?.maGodzine);
+  let godzina = -1;
+  if (data >= 0 && !dataMaGodzine) {
+    godzina = naglowki.findIndex((n, i) => i !== data && NAGLOWEK_GODZINY.test(n) && wygladaNaGodzine(i));
+    if (godzina < 0) {
+      // Kolumna z tekstem typu "01:00" bez naglowka - nie mylimy ze zwyklymi liczbami energii.
+      godzina = naglowki.findIndex((_, i) => i !== data
+        && probka.filter((w) => /^\d{1,2}:\d{2}/.test(String(w[i] ?? '').trim())).length > probka.length / 2);
+    }
+  }
+
+  let wartosc = naglowki.findIndex((n, i) => NAGLOWEK_ENERGII.test(n) && i !== data && i !== godzina);
+  if (wartosc < 0) {
+    wartosc = naglowki.findIndex((n, i) => NAGLOWEK_MOCY.test(n) && i !== data && i !== godzina);
+  }
   if (wartosc < 0 || !wygladaNaLiczbe(wartosc)) {
-    wartosc = naglowki.findIndex((_, i) => i !== data && wygladaNaLiczbe(i));
+    wartosc = naglowki.findIndex((_, i) => i !== data && i !== godzina && wygladaNaLiczbe(i));
   }
 
   const naglowekWartosci = naglowki[wartosc] ?? '';
   const jednostka = (NAGLOWEK_MOCY.test(naglowekWartosci) && !/kwh/i.test(naglowekWartosci))
     ? 'kW' : 'kWh';
 
+  const opisCzasu = godzina >= 0
+    ? `„${naglowki[data]}" i „${naglowki[godzina]}"`
+    : `„${naglowki[data]}"`;
   const powod = data >= 0 && wartosc >= 0
-    ? `Za datę wzięliśmy kolumnę „${naglowki[data]}", a za wartość „${naglowekWartosci}"`
+    ? `Za datę wzięliśmy kolumnę ${opisCzasu}, a za wartość „${naglowekWartosci}"`
       + ` (${jednostka === 'kW' ? 'średnia moc' : 'energia w interwale'}).`
       + ' Jeśli to nie te kolumny, wskaż inne.'
     : 'Nie rozpoznaliśmy kolumn - wskaż je sam.';
-  return { data, wartosc, jednostka, powod };
+  return { data, godzina, wartosc, jednostka, powod };
 }
 
 /**
  * Wiersze -> profil na siatce 8 760 godzin.
  *
  * @param {object} plik wynik parsujTekst
- * @param {object} opcje { data, wartosc, jednostka, dopuscNiepelnyRok }
+ * @param {object} opcje { data, godzina, wartosc, jednostka, dopuscNiepelnyRok }
  */
 export function zbudujProfil(plik, opcje) {
   const {
-    data: kolData, wartosc: kolWartosc, jednostka = 'kWh', dopuscNiepelnyRok = false,
+    data: kolData, godzina: kolGodzina = -1, wartosc: kolWartosc,
+    jednostka = 'kWh', dopuscNiepelnyRok = false,
   } = opcje;
   if (!(kolData >= 0) || !(kolWartosc >= 0)) {
     throw new BladImportu('Nie wskazano kolumny z datą albo z wartością.');
   }
+
+  // Pierwszy przebieg: parsujemy wiersze, zeby wykryc konwencje godzin 1..24 (koniec godziny,
+  // popularna w polskich portalach OSD i w danych PSE).
+  const rekordy = [];
+  let maGodzine0 = false;
+  let maGodzine24 = false;
+  for (const [nr, wiersz] of plik.wiersze.entries()) {
+    const chwila = czytajDate(wiersz[kolData]);
+    if (!chwila) {
+      throw new BladImportu(`W wierszu ${nr + 1}, w kolumnie z datą, spodziewaliśmy się daty,`
+        + ` a jest „${wiersz[kolData] ?? ''}".`);
+    }
+    if (kolGodzina >= 0) {
+      const g = czytajGodzine(wiersz[kolGodzina]);
+      if (!g) {
+        throw new BladImportu(`W wierszu ${nr + 1}, w kolumnie z godziną, spodziewaliśmy się godziny,`
+          + ` a jest „${wiersz[kolGodzina] ?? ''}".`);
+      }
+      chwila.godzina = g.godzina;
+      chwila.minuta = g.minuta;
+    }
+    const liczba = czytajLiczbe(wiersz[kolWartosc]);
+    if (Number.isNaN(liczba)) {
+      throw new BladImportu(`W wierszu ${nr + 1}, w kolumnie z wartością, spodziewaliśmy się`
+        + ` liczby, a jest „${wiersz[kolWartosc]}".`);
+    }
+    if (chwila.godzina === 0) maGodzine0 = true;
+    if (chwila.godzina === 24) maGodzine24 = true;
+    rekordy.push({ chwila, liczba });
+  }
+
+  const konwencja1do24 = maGodzine24 && !maGodzine0;
 
   const sumy = new Float64Array(GODZIN);
   const ile = new Int32Array(GODZIN);
@@ -150,28 +265,29 @@ export function zbudujProfil(plik, opcje) {
   let poprzednia = null;
   let pominietych = 0;
 
-  for (const [nr, wiersz] of plik.wiersze.entries()) {
-    const chwila = czytajDate(wiersz[kolData]);
-    if (!chwila) {
-      throw new BladImportu(`W wierszu ${nr + 1}, w kolumnie z datą, spodziewaliśmy się daty,`
-        + ` a jest „${wiersz[kolData] ?? ''}".`);
+  for (const { chwila, liczba } of rekordy) {
+    const godzina = konwencja1do24
+      ? chwila.godzina - 1
+      : (chwila.godzina === 24 ? 23 : chwila.godzina);
+    const minuta = chwila.minuta;
+
+    if (!pierwsza || (chwila.rok < pierwsza.rok
+      || (chwila.rok === pierwsza.rok && (chwila.miesiac < pierwsza.miesiac
+        || (chwila.miesiac === pierwsza.miesiac && chwila.dzien < pierwsza.dzien))))) {
+      pierwsza = chwila;
     }
-    const liczba = czytajLiczbe(wiersz[kolWartosc]);
-    if (Number.isNaN(liczba)) {
-      throw new BladImportu(`W wierszu ${nr + 1}, w kolumnie z wartością, spodziewaliśmy się`
-        + ` liczby, a jest „${wiersz[kolWartosc]}".`);
-    }
-    if (!pierwsza) pierwsza = chwila;
-    if (poprzednia) {
-      const roznica = (chwila.godzina * 60 + chwila.minuta)
-        - (poprzednia.godzina * 60 + poprzednia.minuta);
+    if (poprzednia
+      && chwila.rok === poprzednia.rok
+      && chwila.miesiac === poprzednia.miesiac
+      && chwila.dzien === poprzednia.dzien) {
+      const roznica = Math.abs((godzina * 60 + minuta) - (poprzednia.godzina * 60 + poprzednia.minuta));
       if (roznica > 0) odstepy.push(roznica);
     }
-    poprzednia = chwila;
+    poprzednia = { rok: chwila.rok, miesiac: chwila.miesiac, dzien: chwila.dzien, godzina, minuta };
 
     if (chwila.miesiac === 2 && chwila.dzien === 29) { pominietych += 1; continue; }
     if (liczba === null) continue;
-    const i = indeks(chwila.miesiac, chwila.dzien, chwila.godzina);
+    const i = indeks(chwila.miesiac, chwila.dzien, godzina);
     if (i < 0 || i >= GODZIN) { pominietych += 1; continue; }
     sumy[i] += liczba;
     ile[i] += 1;

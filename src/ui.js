@@ -5,10 +5,12 @@
  */
 import profile from '../data/profiles.js';
 import rceDane from '../data/rce.js';
-import { symuluj, krzywaMagazynu } from './engine.js';
+import { symuluj, krzywaMagazynu, DOMYSLNE } from './engine.js';
 import { rachunekRoczny, DYNAMICZNA, OPERATORZY } from './pricing.js';
 import { maskiProfilu, STREFY } from './zones.js';
-import { PROFILE_PV, profilPv, mnoznikNachylenia, NACHYLENIA, ZRODLO } from './pv.js';
+import {
+  PROFILE_PV, profilPv, sprawnoscFalownikaProfilu, mnoznikNachylenia, NACHYLENIA, ZRODLO,
+} from './pv.js';
 import { parsujTekst, proponujKolumny, zbudujProfil, BladImportu } from './import.js';
 import { DOMY, profilZuzycia, opisDomu } from './domy.js';
 import {
@@ -22,7 +24,7 @@ import {
   rysujMiesiace, rysujZwrot, rysujNasycenie, kolumnaPrzeplywu,
   wszystkieWykresy, odswiezWykresy, KOLORY,
 } from './charts.js';
-import { zl, kwh, proc, zLatami, liczba, punktyProc } from './format.js';
+import { zl, kwh, proc, zLatami, liczba, punktyProc, odmien } from './format.js';
 
 // Maski stref liczy sie z kalendarza okresu profilu i osobno dla kazdego operatora,
 // bo godziny stref sa u kazdego inne. Liczymy leniwie i zapamietujemy - jedna maska
@@ -170,19 +172,48 @@ function obsluzKoszt(id, p) {
   }
 }
 
-/** Jeden wariant instalacji: symulacja + rachunek. */
-function policzWariant(p, kWp, magazynKWh) {
+/**
+ * Pamiec podreczna symulacji fizycznych: zmiana kosztow, dotacji, PIT-u albo samego
+ * suwaka magazynu nie wymaga powtarzania 20 pelnych przebiegow po 8 760 godzin.
+ */
+const cacheSymulacji = new Map();
+const cacheKrzywej = new Map();
+let profilWlasnyWersja = 0;
+
+function kluczBazyFizyki(p, grupaRozliczen) {
+  return [
+    p.lokalizacja, p.ogrzewanie, profilWlasny ? profilWlasnyWersja : 0,
+    p.zuzycieDomuKWh, p.poborAutaKWh, p.orientacja, p.nachylenie,
+    p.rezerwaAwaryjna, p.ladowanieZSieci ? 1 : 0, p.operator, grupaRozliczen,
+  ].join('|');
+}
+
+function symulujCache(p, kWp, magazynKWh, grupaRozliczen, bezMiesiecy = false) {
+  const dobieranie = p.ladowanieZSieci && magazynKWh > 0 && grupaRozliczen !== 'G11';
+  const klucz = `${kluczBazyFizyki(p, grupaRozliczen)}|${kWp}|${magazynKWh}|${dobieranie ? 1 : 0}`;
+  const zapisany = cacheSymulacji.get(klucz);
+  if (zapisany && (bezMiesiecy || zapisany.miesiace !== null)) return zapisany;
+  if (cacheSymulacji.size > 120) cacheSymulacji.clear();
   const wynik = symuluj({
     kWp, magazynKWh,
     zuzycieDomuKWh: p.zuzycieDomuKWh,
     poborAutaKWh: p.poborAutaKWh,
     orientacja: p.orientacja,
     mnoznikNachylenia: p.mnoznikNachylenia,
+    sprawnoscFalownika: sprawnoscFalownikaProfilu(p.lokalizacja),
     rezerwaAwaryjna: p.rezerwaAwaryjna,
-    maskaStrefy: p.MASKI[p.grupaRozliczen],
+    maskaStrefy: p.MASKI[grupaRozliczen],
     // Dobieranie z sieci ma sens tylko przy taryfie ze strefami.
-    ladowanieZSieci: p.ladowanieZSieci && magazynKWh > 0 && p.grupaRozliczen !== 'G11',
+    ladowanieZSieci: dobieranie,
+    bezMiesiecy,
   }, p.profil);
+  cacheSymulacji.set(klucz, wynik);
+  return wynik;
+}
+
+/** Jeden wariant instalacji: symulacja + rachunek. */
+function policzWariant(p, kWp, magazynKWh) {
+  const wynik = symulujCache(p, kWp, magazynKWh, p.grupaRozliczen, false);
   const rachunek = rachunekRoczny(wynik, p.MASKI[p.grupaRozliczen], p.grupaRozliczen, {
     operator: p.operator,
     rce, dynamiczna: p.dynamiczna, czapka: DYNAMICZNA.czapka, netBilling: kWp > 0,
@@ -221,16 +252,49 @@ async function odczytajTekst(plik) {
 
 function pokazPodglad() {
   const { naglowki, wiersze } = plikProfilu;
-  const komorki = (w) => w.map((k) => `<td>${k.replace(/[<>&]/g, '')}</td>`).join('');
-  $('importTabela').innerHTML = `<tr>${naglowki.map((n) => `<th>${n}</th>`).join('')}</tr>`
-    + wiersze.slice(0, 5).map((w) => `<tr>${komorki(w)}</tr>`).join('');
+  // Tabela i listy wyboru budujemy przez DOM + textContent, nie przez innerHTML -
+  // plik CSV pochodzi od uzytkownika i naglowki moga zawierac dowolne znaki.
+  const tabela = $('importTabela');
+  tabela.replaceChildren();
+  const trNag = document.createElement('tr');
+  naglowki.forEach((n) => {
+    const th = document.createElement('th');
+    th.textContent = n;
+    trNag.appendChild(th);
+  });
+  tabela.appendChild(trNag);
+  wiersze.slice(0, 5).forEach((w) => {
+    const tr = document.createElement('tr');
+    w.forEach((k) => {
+      const td = document.createElement('td');
+      td.textContent = k;
+      tr.appendChild(td);
+    });
+    tabela.appendChild(tr);
+  });
 
   const propozycja = proponujKolumny(naglowki, wiersze);
-  for (const [id, wybrana] of [['kolData', propozycja.data], ['kolWartosc', propozycja.wartosc]]) {
-    $(id).innerHTML = naglowki
-      .map((n, k) => `<option value="${k}"${k === wybrana ? ' selected' : ''}>${n}</option>`)
-      .join('');
-  }
+  const wypelnijSelect = (id, wybrana, zOpcjaBrak = false) => {
+    const sel = $(id);
+    sel.replaceChildren();
+    if (zOpcjaBrak) {
+      const brak = document.createElement('option');
+      brak.value = '-1';
+      brak.textContent = 'w kolumnie z datą';
+      if (wybrana < 0) brak.selected = true;
+      sel.appendChild(brak);
+    }
+    naglowki.forEach((n, k) => {
+      const opt = document.createElement('option');
+      opt.value = String(k);
+      opt.textContent = n;
+      if (k === wybrana) opt.selected = true;
+      sel.appendChild(opt);
+    });
+  };
+  wypelnijSelect('kolData', propozycja.data);
+  wypelnijSelect('kolGodzina', propozycja.godzina, true);
+  wypelnijSelect('kolWartosc', propozycja.wartosc);
   $('kolJednostka').value = propozycja.jednostka;
   $('importPowod').textContent = propozycja.powod;
   $('importPodglad').hidden = false;
@@ -246,16 +310,19 @@ function wczytajProfil() {
       + ' zużycie całego domu z falownika lub systemu zarządzania energią.');
     $('importWynik').hidden = true;
     profilWlasny = null;
+    profilWlasnyWersja += 1;
     przelicz();
     return;
   }
   try {
     const wynik = zbudujProfil(plikProfilu, {
       data: +$('kolData').value,
+      godzina: +$('kolGodzina').value,
       wartosc: +$('kolWartosc').value,
       jednostka: $('kolJednostka').value,
     });
     profilWlasny = wynik;
+    profilWlasnyWersja += 1;
     $blad('');
     $('zuzycie').value = Math.round(wynik.sumaKWh);
     pokazWczytanyProfil(wynik);
@@ -264,6 +331,7 @@ function wczytajProfil() {
   } catch (e) {
     if (!(e instanceof BladImportu)) throw e;
     profilWlasny = null;
+    profilWlasnyWersja += 1;
     $('importWynik').hidden = true;
     $blad(e.message);
     przelicz();
@@ -289,10 +357,8 @@ function pokazWczytanyProfil(wynik) {
     `Wczytano <b>${liczba(wynik.godzinWczytanych)}</b> godzin, suma <b>${kwh(wynik.sumaKWh)}</b>`,
     `dane co ${wynik.interwalMinut} min, początek ${wynik.startISO}`,
   ];
-  if (wynik.godzinUzupelnionych) {
-    czesci.push(`${liczba(wynik.godzinUzupelnionych)} godzin bez danych uzupełniono średnią z sąsiednich`);
-  }
   const uwagi = [
+    ...wynik.ostrzezenia,
     'Porównaj tę sumę z fakturą - jeśli się zgadza, to Twój dom.',
     'Dni tygodnia bierzemy z kalendarza 2025/26, więc przy pliku z innego roku'
       + ' weekendy wypadają o dzień lub dwa obok.',
@@ -308,6 +374,7 @@ function pokazWczytanyProfil(wynik) {
 
 function usunProfilWlasny() {
   profilWlasny = null;
+  profilWlasnyWersja += 1;
   plikProfilu = null;
   $('plikProfilu').value = '';
   $('importPodglad').hidden = true;
@@ -335,25 +402,36 @@ function przelicz() {
     $('koszt').value = sumaPozycji(czytajPozycje());
   }
   const pozycje = czytajPozycje();
+  $('kosztInfo').textContent = kosztRecznie
+    ? 'Kwoty wpisane ręcznie'
+    : 'Ceny orientacyjne ze sklepu producenta + montaż';
 
   // Trzy warianty obok siebie. Przy magazynie 0 trzeci bylby kopia drugiego, wiec
-  // wtedy pokazujemy przykladowy magazyn 10 kWh - zeby bylo widac, co by dal.
-  const magazynPokazowy = p.magazynKWh > 0 ? p.magazynKWh : 10;
+  // wtedy pokazujemy przykladowy magazyn ok. 10 kWh (zaokraglony do calych modulow),
+  // zeby bylo widac, co by dal.
+  const magazynPokazowy = p.magazynKWh > 0 ? p.magazynKWh : pojemnoscModulowa(10, p.modulKWh);
   // Koszt magazynu bierzemy z pozycji, a gdy uzytkownik magazynu nie planuje - z cennika
-  // dla pojemnosci pokazowej. Dzieki rozbiciu na pozycje nie trzeba juz nic skalowac:
-  // cena magazynu jest wprost z oferty, a nie zgadywana z proporcji calosci.
+  // dla pojemnosci pokazowej z tym samym rozmiarem modulu.
   const kosztMagazynuPokazowego = p.magazynKWh > 0
     ? pozycje.magazyn
-    : pozycjeZCennika({ kWp: p.kWp, magazynKWh: magazynPokazowy }).magazyn;
+    : pozycjeZCennika({ kWp: p.kWp, magazynKWh: magazynPokazowy, modulKWh: p.modulKWh }).magazyn;
   const bezMagazynu = pozycje.panele + pozycje.falownik + pozycje.eps;
 
   const warianty = [
-    { nazwa: 'Bez fotowoltaiki', kWp: 0, magazyn: 0, koszt: 0 },
-    { nazwa: `Sama fotowoltaika ${liczba(p.kWp)} kWp`, kWp: p.kWp, magazyn: 0, koszt: bezMagazynu },
+    { nazwa: 'Bez fotowoltaiki', kWp: 0, magazyn: 0, koszt: 0, dotacja: 0 },
+    {
+      nazwa: `Sama fotowoltaika ${liczba(p.kWp)} kWp`,
+      kWp: p.kWp, magazyn: 0, koszt: bezMagazynu,
+      // Jesli uzytkownik wybral magazyn (np. wstawil dotacje z PME 2), dotacja dotyczy
+      // wariantu z magazynem - nie odejmujemy jej od samej PV, bo inaczej znosilaby sie
+      // w roznicy nakladu samego magazynu.
+      dotacja: p.magazynKWh > 0 ? 0 : p.dotacja,
+    },
     {
       nazwa: `Fotowoltaika + magazyn ${liczba(magazynPokazowy)} kWh`
         + (p.magazynKWh > 0 ? '' : ' (dla porównania)'),
       kWp: p.kWp, magazyn: magazynPokazowy, koszt: bezMagazynu + kosztMagazynuPokazowego,
+      dotacja: p.dotacja,
     },
   ].map((w) => ({ ...w, ...policzWariant(p, w.kWp, w.magazyn) }));
 
@@ -363,7 +441,7 @@ function przelicz() {
     w.oszczednosc = bazowy - w.rachunek.brutto;
     if (w.kWp === 0) { w.kaskada = null; w.zwrot = null; return; }
     w.kaskada = kaskadaNakladu({
-      koszt: w.koszt, dotacja: p.dotacja, stawka: p.pit, podatnicy: p.podatnicy,
+      koszt: w.koszt, dotacja: w.dotacja, stawka: p.pit, podatnicy: p.podatnicy,
     });
     w.ulga = w.kaskada.ulga;
     w.naklad = w.kaskada.naklad;
@@ -384,7 +462,7 @@ function przelicz() {
   rysujPme2(p, pozycje);
   rysujDotacje(p, wybrany);
   rysujPasek(sumaPozycji(pozycje), p);
-  rysujMiesiace($('wykresMies'), warianty[2].wynik.miesiace);
+  rysujMiesiace($('wykresMies'), wybrany.wynik.miesiace);
   rysujWykresZwrotu(warianty);
   rysujEps(p);
   zapiszWAdresie();
@@ -396,10 +474,14 @@ function rysujKarty(p, w, karta) {
   const pelny = w[2];
   const sama = w[1];
   const dodatekMagazynu = pelny.oszczednosc - sama.oszczednosc;
+  const zuzycieLacznie = p.zuzycieDomuKWh + p.poborAutaKWh;
+  const opisZuzycia = p.poborAutaKWh > 0
+    ? `${kwh(zuzycieLacznie)} (w tym auto ${kwh(p.poborAutaKWh)})`
+    : kwh(zuzycieLacznie);
 
   $('podsumowanie').innerHTML = pelny.kWp === 0
     ? 'Ustaw moc fotowoltaiki powyżej zera, żeby zobaczyć wynik.'
-    : `Przy zużyciu ${kwh(p.zuzycieDomuKWh)} rocznie instalacja ${liczba(pelny.kWp)} kWp`
+    : `Przy zużyciu ${opisZuzycia} rocznie instalacja ${liczba(pelny.kWp)} kWp`
       + (p.magazynKWh > 0 ? ` z magazynem ${liczba(p.magazynKWh)} kWh` : ' bez magazynu')
       + ` obniża rachunek z <b>${zl(w[0].rachunek.brutto)}</b> `
       + `do <b>${zl(karta.rachunek.brutto)}</b> rocznie.`;
@@ -431,24 +513,22 @@ function rysujTabele(w) {
     <td>${x.kWp ? proc(x.wynik.autokonsumpcja) : '-'}</td>
     <td>${proc(x.wynik.samowystarczalnosc)}</td>
     <td>${x.kWp ? zl(x.naklad) : '-'}</td>
-    <td>${x.zwrot?.poOdzyskach.rokZwrotu ? zLatami(x.zwrot.poOdzyskach.rokZwrotu) : (x.kWp ? 'ponad 20 lat' : '-')}</td>
+    <td>${x.zwrot?.poOdzyskach.rokZwrotu != null ? zLatami(x.zwrot.poOdzyskach.rokZwrotu) : (x.kWp ? 'ponad 20 lat' : '-')}</td>
   </tr>`).join('');
 }
 
 /** Porownanie taryf na tej samej instalacji - to osobna decyzja niz sama fotowoltaika. */
 function rysujTaryfy(p) {
-  const policz = (g, dynamiczna) => {
-    const w = symuluj({
-      kWp: p.kWp, magazynKWh: p.magazynKWh,
-      zuzycieDomuKWh: p.zuzycieDomuKWh, poborAutaKWh: p.poborAutaKWh,
-      orientacja: p.orientacja, rezerwaAwaryjna: p.rezerwaAwaryjna, maskaStrefy: p.MASKI[g],
-      mnoznikNachylenia: p.mnoznikNachylenia,
-      ladowanieZSieci: p.ladowanieZSieci && p.magazynKWh > 0 && g !== 'G11',
-    }, p.profil);
-    return rachunekRoczny(w, p.MASKI[g], g, {
-      rce, dynamiczna, netBilling: p.kWp > 0, operator: p.operator,
-    }).brutto;
+  const wynikDlaGrupy = new Map();
+  const symulacja = (g) => {
+    if (!wynikDlaGrupy.has(g)) {
+      wynikDlaGrupy.set(g, symulujCache(p, p.kWp, p.magazynKWh, g, true));
+    }
+    return wynikDlaGrupy.get(g);
   };
+  const policz = (g, dynamiczna) => rachunekRoczny(symulacja(g), p.MASKI[g], g, {
+    rce, dynamiczna, netBilling: p.kWp > 0, operator: p.operator,
+  }).brutto;
 
   // Wariant dynamiczny liczymy na harmonogramie G12w: magazyn pracuje wedlug stref,
   // a rozliczenie idzie po cenach gieldowych. To celowo ostrozne zalozenie - odpowiada
@@ -537,7 +617,7 @@ function rysujMagazyn(p, w) {
       `zamiast sprzedawać po cenie giełdowej, zużywasz u siebie`],
     ['Oszczędność więcej', zl(dodatek) + '/rok', 'g',
       `ponad to, co daje sama fotowoltaika`],
-    ['Sam magazyn zwraca się w', zwrotMagazynu ? zLatami(zwrotMagazynu) : 'ponad 40 lat',
+    ['Sam magazyn zwraca się w', zwrotMagazynu != null ? zLatami(zwrotMagazynu) : 'ponad 40 lat',
       'a', `${zl(kosztMagazynu)} z oferty, ${zl(nakladMagazynu)} po odzyskach`],
   ].map(([lab, val, kl, foot]) =>
     `<div class="card"><div class="lab">${lab}</div><div class="val ${kl}">${val}</div>`
@@ -556,20 +636,30 @@ function rysujMagazyn(p, w) {
         + 'w taniej strefie - to nie jest prąd z paneli, tylko tańszy prąd kupiony na później.'
       : '');
 
-  rysujKrzywa(p, pojemnosc);
+  rysujKrzywa(p, pojemnosc, pelny.wynik);
 }
 
-function rysujKrzywa(p, wybrana) {
-  const krzywa = krzywaMagazynu({
-    kWp: p.kWp,
-    zuzycieDomuKWh: p.zuzycieDomuKWh,
-    poborAutaKWh: p.poborAutaKWh,
-    orientacja: p.orientacja,
-    mnoznikNachylenia: p.mnoznikNachylenia,
-    rezerwaAwaryjna: p.rezerwaAwaryjna,
-    maskaStrefy: p.MASKI[p.grupaRozliczen],
-    ladowanieZSieci: p.ladowanieZSieci && p.grupaRozliczen !== 'G11',
-  }, p.profil, PUNKTY_KRZYWEJ);
+function rysujKrzywa(p, wybrana, wynikWybrany) {
+  const punkty = wybrana > PUNKTY_KRZYWEJ[PUNKTY_KRZYWEJ.length - 1]
+    ? [...PUNKTY_KRZYWEJ, Math.ceil(wybrana * 2) / 2]
+    : PUNKTY_KRZYWEJ;
+  const klucz = `${kluczBazyFizyki(p, p.grupaRozliczen)}|${p.kWp}|${punkty[punkty.length - 1]}`;
+  let krzywa = cacheKrzywej.get(klucz);
+  if (!krzywa) {
+    if (cacheKrzywej.size > 30) cacheKrzywej.clear();
+    krzywa = krzywaMagazynu({
+      kWp: p.kWp,
+      zuzycieDomuKWh: p.zuzycieDomuKWh,
+      poborAutaKWh: p.poborAutaKWh,
+      orientacja: p.orientacja,
+      mnoznikNachylenia: p.mnoznikNachylenia,
+      sprawnoscFalownika: sprawnoscFalownikaProfilu(p.lokalizacja),
+      rezerwaAwaryjna: p.rezerwaAwaryjna,
+      maskaStrefy: p.MASKI[p.grupaRozliczen],
+      ladowanieZSieci: p.ladowanieZSieci && p.grupaRozliczen !== 'G11',
+    }, p.profil, punkty);
+    cacheKrzywej.set(klucz, krzywa);
+  }
 
   rysujNasycenie($('wykresNasycenie'), krzywa, wybrana);
 
@@ -577,10 +667,9 @@ function rysujKrzywa(p, wybrana) {
   // daje mniej niz jeden punkt procentowy autokonsumpcji.
   const prog = krzywa.findIndex((punkt, i) =>
     i > 0 && punkt.autokonsumpcja - krzywa[i - 1].autokonsumpcja < 1);
-  const wPunkcie = krzywa.find((x) => Math.abs(x.magazynKWh - wybrana) < 1.26);
-  $('nasycenieOpis').innerHTML = (wPunkcie
-    ? `Przy ${liczba(wybrana)} kWh zużywasz u siebie <b>${proc(wPunkcie.autokonsumpcja, 1)}</b> własnej produkcji, `
-      + `a ${proc(wPunkcie.samowystarczalnosc, 1)} prądu w domu pochodzi z instalacji. `
+  $('nasycenieOpis').innerHTML = (wynikWybrany
+    ? `Przy ${liczba(wybrana)} kWh zużywasz u siebie <b>${proc(wynikWybrany.autokonsumpcja, 1)}</b> własnej produkcji, `
+      + `a ${proc(wynikWybrany.samowystarczalnosc, 1)} prądu w domu pochodzi z instalacji. `
     : '')
     + (prog > 0
       ? `Powyżej <b>${liczba(krzywa[prog - 1].magazynKWh)} kWh</b> każde kolejne 2,5 kWh pojemności podnosi `
@@ -606,7 +695,7 @@ function rysujKaskade(p, w) {
   $('kaskada').innerHTML = wiersz('', 'Koszt z oferty', opis, zl(k.koszt))
     + (k.dotacja > 0
       ? wiersz('odjecie', 'Dotacja', 'wpisana przez Ciebie', '- ' + zl(k.dotacja))
-      : wiersz('odjecie', 'Dotacja', 'brak czynnego naboru na dziś', '0 zł'))
+      : wiersz('odjecie', 'Dotacja', 'domyślnie nie wliczamy — wstaw z PME 2 wyżej albo wpisz własną', '0 zł'))
     + (k.ulga > 0
       ? wiersz('odjecie', 'Ulga termomodernizacyjna',
         'wraca dopiero przy rozliczeniu PIT za rok, w którym zapłacisz fakturę', '- ' + zl(k.ulga))
@@ -629,20 +718,20 @@ function rysujHero(p, w) {
   $('heroZwrot').innerHTML = `
     <div class="glowny">
       <div class="lab">Inwestycja wychodzi na zero po</div>
-      <div class="duza">${poOdzyskach ? zLatami(poOdzyskach) : 'ponad 20 latach'}</div>
+      <div class="duza">${poOdzyskach != null ? zLatami(poOdzyskach) : 'ponad 20 latach'}</div>
       <div class="pod">licząc od realnego kosztu ${zl(w.naklad)}, czyli po dotacji i uldze</div>
     </div>
     <div class="obok">
       <div class="lab">Od pełnej kwoty z oferty</div>
-      <div class="srednia">${odPelnej ? zLatami(odPelnej) : 'ponad 20 lat'}</div>
+      <div class="srednia">${odPelnej != null ? zLatami(odPelnej) : 'ponad 20 lat'}</div>
       <div class="pod">${zl(w.koszt)} trzeba mieć na starcie - ulga wraca dopiero
       przy rozliczeniu PIT, a nie w dniu montażu</div>
     </div>
     <div class="obok">
       <div class="lab">Po 20 latach na plusie</div>
       <div class="srednia">${saldo > 0 ? '+' + zl(saldo) : zl(saldo)}</div>
-      <div class="pod">przy wzroście cen energii ${(100 * p.wzrostCen).toFixed(1).replace('.', ',')}%
-      rocznie i degradacji paneli 0,5% rocznie</div>
+      <div class="pod">przy wzroście cen energii ${liczba(100 * p.wzrostCen, 1)}%
+      rocznie i degradacji paneli 0,5% rocznie (bez kosztu ewentualnej wymiany falownika lub magazynu po gwarancji)</div>
     </div>`;
 }
 
@@ -664,10 +753,10 @@ function rysujWykresZwrotu(w) {
 }
 
 /**
- * Szacunek dotacji z PME 2 - pokazany, ale NIE wliczony w wynik.
+ * Szacunek dotacji z PME 2 - pokazany, ale NIE wliczony domyslnie w wynik.
  *
- * Nabor nie ruszyl i regulaminu nie ma, wiec doliczanie tej kwoty do czasu zwrotu
- * obiecywaloby pieniadze, ktorych nikt jeszcze nie dostal. Kto chce zobaczyc wynik
+ * Pieniadze przychodza dopiero po rozpatrzeniu wniosku, wiec doliczanie tej kwoty
+ * domyslnie obiecywaloby srodki przed ich otrzymaniem. Kto chce zobaczyc wynik
  * z dotacja, wstawia ja jednym klikiem.
  */
 function rysujPme2(p, pozycje) {
@@ -711,8 +800,8 @@ function rysujPme2(p, pozycje) {
       do całej instalacji. Ta sama inwestycja za tę samą kwotę łączną da więc różną
       dotację zależnie od tego, ile z niej przypisano magazynowi - a przypisać można
       aż do ${zl(PME2.maksKosztZaKWh)} za kWh. U Ciebie magazyn wychodzi
-      <b>${zl(zaKWh)} za kWh</b>; sam sprzęt tej pojemności kosztuje w sklepie producenta
-      ${zl(sklep.kwota)} (${sklep.modulow} ${sklep.modulow === 1 ? 'moduł' : 'moduły'}
+      <b>${zl(zaKWh)} za kWh</b>; sam przykładowy sprzęt tej pojemności kosztuje w sklepie producenta
+      ${zl(sklep.kwota)} (Sofar: ${sklep.modulow} ${odmien(sklep.modulow, ['moduł', 'moduły', 'modułów'])}
       po 5,12 kWh, razem ${liczba(sklep.pojemnoscRzeczywista)} kWh), reszta to montaż,
       konfiguracja, gwarancja i marża wykonawcy.
       <p style="margin:8px 0 0"><b>Porównuj oferty po kwocie łącznej</b> - to ona mówi,
@@ -728,9 +817,9 @@ function rysujDotacje(p, w) {
   $('dotacjeInfo').innerHTML = `<p><b>${DOTACJE.mojPrad6.nazwa}:</b> ${DOTACJE.mojPrad6.info}</p>
     <p><b>${DOTACJE.pme1.nazwa}:</b> ${DOTACJE.pme1.info}</p>
     <p><b>${DOTACJE.pme2.nazwa}:</b> ${DOTACJE.pme2.info}
-      ${zaMaly ? `<br><b>Uwaga:</b> Twój magazyn ${liczba(p.magazynKWh)} kWh jest mniejszy niż zapowiadane
+      ${zaMaly ? `<br><b>Uwaga:</b> Twój magazyn ${liczba(p.magazynKWh)} kWh jest mniejszy niż wymagane
       minimum ${DOTACJE.pme2.minimalnaPojemnoscKWh} kWh - przy takiej pojemności dofinansowanie
-      z tego programu nie przysługiwałoby.` : ''}</p>
+      z tego programu nie przysługuje.` : ''}</p>
     <p><b>Ulga termomodernizacyjna:</b> ${ulga > 0
       ? `przy tym koszcie i Twoim sposobie rozliczenia PIT odzyskasz ok. <b>${zl(ulga)}</b>. `
         + 'Warunek: budynek musi być już oddany do użytku (progu wieku nie ma, ale dom '
@@ -790,26 +879,45 @@ function rysujPasek(koszt, p) {
 /* --- sekcja 6: zasilanie awaryjne ------------------------------------------------ */
 
 function rysujEps(p) {
+  if (!(p.magazynKWh > 0)) {
+    $('epsWynik').className = 'callout warn';
+    $('epsWynik').innerHTML = '<b>Bez magazynu energii</b> zasilanie awaryjne nie utrzyma domu '
+      + 'po zaniku sieci — ustaw pojemność magazynu powyżej zera, żeby policzyć rezerwę i czas podtrzymania.';
+    return;
+  }
   const moc = +$('mocAwaria').value;
   const limit = +$('limitEps').value;
-  const uzyteczna = p.magazynKWh * 0.93 * (1 - p.rezerwaAwaryjna);
-  const rezerwaKWh = p.magazynKWh * 0.93 * p.rezerwaAwaryjna;
+  const maxMocMagazynu = p.magazynKWh * DOMYSLNE.cRate;
+  const uzyteczna = p.magazynKWh * DOMYSLNE.udzialUzytkowy * (1 - p.rezerwaAwaryjna);
+  const rezerwaKWh = p.magazynKWh * DOMYSLNE.udzialUzytkowy * p.rezerwaAwaryjna;
   const godziny = moc > 0 ? rezerwaKWh / moc : 0;
-  const miesci = moc <= limit;
+  const miesciObwod = moc <= limit;
+  const miesciBateria = moc <= maxMocMagazynu;
+  const miesci = miesciObwod && miesciBateria;
   $('epsWynik').className = 'callout' + (miesci ? '' : ' warn');
-  $('epsWynik').innerHTML = miesci
-    ? `Zmieścisz się w limicie obwodu. Rezerwa awaryjna to <b>${liczba(rezerwaKWh, 1)} kWh</b>,
-       co przy poborze ${liczba(moc)} kW wystarczy na <b>ok. ${liczba(godziny, 1)} godz.</b>
-       Na co dzień do autokonsumpcji pracuje ${liczba(uzyteczna, 1)} kWh z ${liczba(p.magazynKWh)} kWh nominalnych.`
-    : `<b>Nie zmieścisz się.</b> Chcesz ${liczba(moc)} kW, a obwód awaryjny wytrzyma ${liczba(limit)} kW -
-       przy takim poborze zabezpieczenie wyłączy zasilanie. Albo ogranicz listę odbiorników,
-       albo zapytaj o wariant z pełną rozdzielnicą i automatycznym przełącznikiem.`;
+  if (!miesciObwod) {
+    $('epsWynik').innerHTML = `<b>Nie zmieścisz się w limicie obwodu.</b> Chcesz ${liczba(moc)} kW,
+      a obwód awaryjny wytrzyma ${liczba(limit)} kW - przy takim poborze zabezpieczenie wyłączy zasilanie.
+      Albo ogranicz listę odbiorników, albo zapytaj o wariant z pełną rozdzielnicą i automatycznym przełącznikiem.`;
+  } else if (!miesciBateria) {
+    $('epsWynik').innerHTML = `<b>Nie zmieścisz się w mocy rozładowania magazynu.</b> Chcesz ${liczba(moc)} kW,
+      a magazyn ${liczba(p.magazynKWh)} kWh (przy 0,5C) odda maksymalnie <b>${liczba(maxMocMagazynu, 1)} kW</b>.
+      Do utrzymania większej mocy potrzebujesz większego magazynu albo niższej mocy odbiorników.`;
+  } else {
+    $('epsWynik').innerHTML = `Zmieścisz się w limicie obwodu (${liczba(limit)} kW) i mocy magazynu
+      (${liczba(maxMocMagazynu, 1)} kW). Rezerwa awaryjna to <b>${liczba(rezerwaKWh, 1)} kWh</b>,
+      co przy poborze ${liczba(moc)} kW wystarczy na <b>ok. ${liczba(godziny, 1)} godz.</b>
+      Na co dzień do autokonsumpcji pracuje ${liczba(uzyteczna, 1)} kWh z ${liczba(p.magazynKWh)} kWh nominalnych.`;
+  }
 }
 
 /* --- zapis i odtwarzanie stanu; fragment adresu nie trafia do serwera --- */
 function zapiszWAdresie() {
   const stan = {};
   POLA.forEach((id) => {
+    // Pol kosztowych nie zapisujemy, dopoki sa z cennika - inaczej zwykly reload
+    // zamrozilby kosztRecznie = true i odcial uzytkownika od aktualizacji cennika.
+    if (!kosztRecznie && POLA_KOSZTU.includes(id)) return;
     const el = $(id);
     stan[id] = el.type === 'checkbox' ? (el.checked ? 1 : 0) : el.value;
   });
@@ -903,6 +1011,9 @@ function opiszLokalizacje(id) {
   $('lokalizacjaHint').textContent = pr.zrodlo === 'pomiar'
     ? `Zmierzony rok pracy realnej instalacji: ${pr.uzyskRoczny} kWh z każdego kWp.`
     : `${pr.opis} Dane: ${ZRODLO.nazwa}, ${ZRODLO.atrybucja}.`;
+  $('orientacjaHint').textContent = pr.zrodlo === 'pomiar'
+    ? 'Profil zmierzony ma już wbudowany kształt dachu domu odniesienia (Południe = bez dodatkowej korekty).'
+    : 'Decyduje nie tylko ile, ale i kiedy powstaje prąd (PVGIS startuje z dachu 35° na południe).';
 }
 
 /** Ksztalt zuzycia z pliku uzytkownika przykrywa archetyp - trzeba to powiedziec wprost. */
@@ -931,6 +1042,12 @@ function start() {
   POLA.forEach((id) => {
     const el = $(id);
     el.addEventListener('input', () => {
+      // Zmiana samych parametrow kalkulatora awaryjnego nie rusza symulacji ani wykresow.
+      if (id === 'mocAwaria' || id === 'limitEps') {
+        rysujEps(czytajPola());
+        zapiszWAdresie();
+        return;
+      }
       if (POLA_KOSZTU.includes(id)) obsluzKoszt(id, czytajPola());
       // Zmiana mocy, pojemnosci albo zasilania awaryjnego zmienia to, co jest w ofercie,
       // wiec wracamy do cennika - inaczej kwota z poprzedniej konfiguracji zostalaby
@@ -958,7 +1075,7 @@ function start() {
   $('btnUsunProfil').addEventListener('click', usunProfilWlasny);
   // Przeliczamy przy kazdej zmianie wyboru kolumn, takze po nieudanej probie - inaczej
   // uzytkownik poprawia kolumne, a na ekranie dalej stoi stary komunikat o bledzie.
-  ['kolData', 'kolWartosc', 'kolJednostka'].forEach((id) => {
+  ['kolData', 'kolGodzina', 'kolWartosc', 'kolJednostka'].forEach((id) => {
     $(id).addEventListener('change', () => { if (plikProfilu) wczytajProfil(); });
   });
   $('btnCennik').addEventListener('click', () => { kosztRecznie = false; przelicz(); });
@@ -974,8 +1091,25 @@ function start() {
   $('btnPdf').addEventListener('click', () => window.print());
   $('btnHtml').addEventListener('click', pobierzHtml);
   $('btnLink').addEventListener('click', async () => {
-    await navigator.clipboard.writeText(location.href);
-    $('btnLink').textContent = 'Skopiowano';
+    let skopiowano = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(location.href);
+        skopiowano = true;
+      }
+    } catch { /* fallback nizej, m.in. dla strony otwartej z file:// */ }
+    if (!skopiowano) {
+      const pole = document.createElement('textarea');
+      pole.value = location.href;
+      pole.setAttribute('readonly', '');
+      pole.style.position = 'fixed';
+      pole.style.opacity = '0';
+      document.body.appendChild(pole);
+      pole.select();
+      try { skopiowano = document.execCommand('copy'); } catch { skopiowano = false; }
+      pole.remove();
+    }
+    $('btnLink').textContent = skopiowano ? 'Skopiowano' : 'Skopiuj adres z paska przeglądarki';
     setTimeout(() => { $('btnLink').textContent = 'Skopiuj link z moimi liczbami'; }, 2000);
   });
   // Chart.js rysuje canvas dopiero po ulozeniu strony - przed drukiem wymuszamy odswiezenie.

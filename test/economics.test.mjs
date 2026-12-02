@@ -13,7 +13,7 @@ import { symuluj, krzywaMagazynu } from '../src/engine.js';
 import {
   CENNIK_ODNIESIENIA, POZYCJE_KOSZTU, pozycjeZCennika, sumaPozycji, rozdzielKwote,
   kosztInstalacji, ulgaTermomodernizacyjna, kaskadaNakladu, zwrot, zwrotDwutorowo,
-  ULGA, WIDELKI_OFERT_2025, WIDELKI_EPS, PME2, dotacjaPME2, cenaSklepowaMagazynu,
+  ULGA, WIDELKI_OFERT_2025, WIDELKI_EPS, DOTACJE, PME2, dotacjaPME2, cenaSklepowaMagazynu,
   widelkiRynkowe, pojemnoscModulowa, MODULY_MAGAZYNU, MODUL_DOMYSLNY,
 } from '../src/economics.js';
 
@@ -175,6 +175,14 @@ test('brak oszczednosci znaczy brak zwrotu, a nie zwrot w roku zerowym', () => {
   const w = zwrot({ naklad: 50000, oszczednoscRoczna: 0 });
   assert.equal(w.rokZwrotu, null);
   assert.ok(w.saldoKoncowe < 0);
+
+  // Zerowy naklad + zerowa oszczednosc nie moze dac NaN (0 / 0).
+  const zeroZero = zwrot({ naklad: 0, oszczednoscRoczna: 0 });
+  assert.equal(zeroZero.rokZwrotu, null);
+  // Zerowy naklad + dodatnia oszczednosc zwraca sie od razu (rok 0).
+  const zeroPlus = zwrot({ naklad: 0, oszczednoscRoczna: 1000 });
+  assert.equal(zeroPlus.rokZwrotu, 0);
+  assert.equal(DOTACJE.pme2.aktywny, true);
 });
 
 test('punkt zwrotu lezy tam, gdzie skumulowany bilans przecina zero', () => {

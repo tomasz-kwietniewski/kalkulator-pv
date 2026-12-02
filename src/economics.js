@@ -158,8 +158,8 @@ export const DOTACJE = {
   },
   pme2: {
     nazwa: 'Przydomowe Magazyny Energii, część 2 (Fundusz Modernizacyjny)',
-    aktywny: false,
-    planowany: true,
+    aktywny: true,
+    planowany: false,
     info: 'Nabór ciągły od 20.10.2026 (godz. 9:00) do 1.10.2027 albo do wyczerpania '
       + 'budżetu 1 mld zł. Dotacja na magazyn '
       + 'to 30% kosztów kwalifikowanych, nie więcej niż 800 zł za kWh pojemności i nie '
@@ -432,12 +432,12 @@ export function kaskadaNakladu({ koszt, dotacja = 0, stawka = 'skala12', podatni
 export function zwrot({ naklad, oszczednoscRoczna, lat = 20, wzrostCen = 0.04, degradacja = 0.005 }) {
   const przeplyw = [-naklad];
   let suma = -naklad;
-  let rokZwrotu = null;
+  let rokZwrotu = naklad <= 0 ? (oszczednoscRoczna > 0 ? 0 : null) : null;
   for (let rok = 1; rok <= lat; rok++) {
     const o = oszczednoscRoczna * Math.pow(1 + wzrostCen, rok - 1) * Math.pow(1 - degradacja, rok - 1);
     suma += o;
     przeplyw.push(suma);
-    if (rokZwrotu === null && suma >= 0) {
+    if (rokZwrotu === null && suma >= 0 && o > 0) {
       const poprzednia = suma - o;
       rokZwrotu = rok - 1 + (-poprzednia / o);
     }

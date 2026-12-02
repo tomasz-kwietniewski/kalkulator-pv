@@ -127,3 +127,34 @@ test('profil wychodzi w postaci, ktorej oczekuje silnik', () => {
   assert.ok(Math.abs(suma - 1000) < 0.5, `perMWh ma sumowac sie do 1000, jest ${suma}`);
   assert.equal(w.perMWh.length, 8760);
 });
+
+test('UTF-8 BOM oraz cudzyslowy z przecinkiem dziesietnym przy separatorze ","', () => {
+  const csv = '\uFEFF2025-08-01 00:00,"0,5"\n2025-08-01 01:00,"1,5"';
+  const plik = parsujTekst(csv);
+  assert.equal(plik.separator, ',');
+  assert.equal(plik.wiersze.length, 2, 'pierwszy wiersz z BOM musi zostac rozpoznany jako data');
+  const w = zbudujProfil(plik, { data: 0, wartosc: 1, dopuscNiepelnyRok: true });
+  assert.ok(Math.abs(w.sumaKWh - 2) < 0.001);
+});
+
+test('dwie osobne kolumny Data + Godzina oraz konwencja 1:00..24:00', () => {
+  const linie = ['Data;Godzina;Zuzycie [kWh]'];
+  for (let h = 1; h <= 24; h++) {
+    linie.push(`2025-08-01;${h}:00;1`);
+  }
+  const plik = parsujTekst(linie.join('\n'));
+  const prop = proponujKolumny(plik.naglowki, plik.wiersze);
+  assert.equal(prop.data, 0);
+  assert.equal(prop.godzina, 1);
+  assert.equal(prop.wartosc, 2);
+  const w = zbudujProfil(plik, { data: prop.data, godzina: prop.godzina, wartosc: prop.wartosc, dopuscNiepelnyRok: true });
+  assert.equal(w.godzinWczytanych, 24);
+  assert.ok(Math.abs(w.sumaKWh - 24) < 0.001);
+});
+
+test('plik posortowany malejaco daje poprawny interwal i date poczatkowa', () => {
+  const linie = ['Data;kWh', '2025-08-02 01:00;1', '2025-08-02 00:00;1', '2025-08-01 23:00;1', '2025-08-01 22:00;1'];
+  const w = zbudujProfil(parsujTekst(linie.join('\n')), { data: 0, wartosc: 1, dopuscNiepelnyRok: true });
+  assert.equal(w.interwalMinut, 60);
+  assert.equal(w.startISO, '2025-08-01');
+});

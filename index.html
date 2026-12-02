@@ -80,7 +80,7 @@
   @media(max-width:620px){ .hero .obok{border-left:0; border-top:1px solid #cfe6db; padding:16px 0 0;} }
 
   /* Szacunek dotacji z PME 2. Kwota jest tu tylko pokazana - do wyniku wchodzi
-     dopiero po kliknieciu, bo nabor jeszcze nie ruszyl. */
+     dopiero po kliknieciu, bo pieniadze przychodza dopiero po rozpatrzeniu wniosku. */
   .pme{margin-top:16px; padding:14px 16px; background:#fff; border:1px solid var(--line);
     border-radius:12px; font-size:13.5px;}
   .pme .naglowek{font-weight:640; margin-bottom:4px;}
@@ -169,8 +169,8 @@
     padding:10px 12px; font-size:13.5px; margin:12px 0 0;}
   #importTabela{font-size:12px; border-collapse:collapse; margin:14px 0;}
   #importTabela td, #importTabela th{border:1px solid var(--line); padding:3px 7px; white-space:nowrap;}
-  #importTabela th{background:var(--tlo-karty); font-weight:600;}
-  #importPodsumowanie{font-size:13.5px; background:var(--tlo-karty); border-radius:10px; padding:10px 12px;}
+  #importTabela th{background:var(--surface); font-weight:600;}
+  #importPodsumowanie{font-size:13.5px; background:var(--surface); border-radius:10px; padding:10px 12px;}
   summary{cursor:pointer; padding:14px 0; font-weight:600; font-size:14.5px;}
   .btnrow{display:flex; flex-wrap:wrap; gap:10px; margin:18px 0;}
   button.akcja{border:1px solid var(--line); background:#fff; padding:10px 16px; border-radius:10px;
@@ -245,10 +245,10 @@
       </div>
       <div>
         <label for="orientacja">Ustawienie dachu
-          <span class="hint">Decyduje nie tylko ile, ale i kiedy powstaje prąd.</span></label>
+          <span class="hint" id="orientacjaHint">Decyduje nie tylko ile, ale i kiedy powstaje prąd.</span></label>
         <select id="orientacja">
-          <option value="poludnie">Południe</option>
-          <option value="poludnieWschodZachod" selected>Południowy wschód lub zachód</option>
+          <option value="poludnie" selected>Południe</option>
+          <option value="poludnieWschodZachod">Południowy wschód lub zachód</option>
           <option value="wschodZachod">Wschód-zachód (dwie połacie)</option>
         </select>
       </div>
@@ -267,6 +267,10 @@
             <select id="kolData"></select>
           </div>
           <div>
+            <label for="kolGodzina">Kolumna z godziną</label>
+            <select id="kolGodzina"></select>
+          </div>
+          <div>
             <label for="kolWartosc">Kolumna z wartością</label>
             <select id="kolWartosc"></select>
           </div>
@@ -283,13 +287,13 @@
           <input type="checkbox" id="importZPV">
           <label for="importZPV">Ten plik pochodzi z okresu, gdy miałem już fotowoltaikę</label>
         </div>
-        <button type="button" id="btnWczytaj">Wczytaj ten profil</button>
+        <button type="button" class="akcja maly" id="btnWczytaj" style="margin-top:12px">Wczytaj ten profil</button>
       </div>
       <div id="importWynik" hidden>
         <p id="importPodsumowanie"></p>
         <div class="cwrap"><canvas id="wykresImportDoba"></canvas></div>
         <div class="cwrap"><canvas id="wykresImportMiesiace"></canvas></div>
-        <button type="button" id="btnUsunProfil">Wróć do profilu odniesienia</button>
+        <button type="button" class="akcja maly" id="btnUsunProfil" style="margin-top:12px">Wróć do profilu odniesienia</button>
       </div>
       <p id="importBlad" class="importblad" hidden></p>
     </details>
@@ -463,8 +467,8 @@
     <div class="grid">
       <div>
         <label for="dotacja">Dotacja
-          <span class="hint">Mój Prąd 6.0 zakończony, nabór KPO zamknięty. Zostaw zero,
-          jeśli nie masz przyznanego dofinansowania.</span></label>
+          <span class="hint">Mój Prąd 6.0 i KPO zamknięte; trwa nabór PME cz. 2 (szacunek niżej).
+          Zostaw zero, jeśli nie chcesz wliczać dotacji w wynik.</span></label>
         <input type="number" id="dotacja" value="0" min="0" max="100000" step="500">
       </div>
       <div>
