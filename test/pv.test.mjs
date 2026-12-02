@@ -10,8 +10,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import profile from '../data/profiles.js';
 import { LOKALIZACJE, ZRODLO, godziny } from '../data/pv.js';
-import { PROFILE_PV, profilPv, mnoznikNachylenia, NACHYLENIA } from '../src/pv.js';
-import { symuluj } from '../src/engine.js';
+import {
+  PROFILE_PV, profilPv, sprawnoscFalownikaProfilu, mnoznikNachylenia, NACHYLENIA,
+} from '../src/pv.js';
+import { symuluj, DOMYSLNE } from '../src/engine.js';
 
 const GODZIN = 8760;
 const suma = (s) => [...s].reduce((a, b) => a + b, 0);
@@ -24,6 +26,7 @@ const dobaSrednia = (s) => {
 test('kazda lokalizacja ma pelny rok i sensowny uzysk', () => {
   assert.equal(LOKALIZACJE.length, 10);
   for (const l of LOKALIZACJE) {
+    assert.equal(l.latPomiarowych, 10, `${l.id}: spodziewane 10 lat (2014-2023), jest ${l.latPomiarowych}`);
     const g = godziny(l.id);
     assert.equal(g.length, GODZIN, `${l.id}: nie 8760 godzin`);
     const roczny = suma(g);
@@ -99,4 +102,9 @@ test('zmiana lokalizacji i nachylenia zmienia produkcje w silniku', () => {
 
   const plaski = zProfilem('warszawa', mnoznikNachylenia(10, 'poludnie'));
   assert.ok(plaski < zProfilem('warszawa'), 'dach 10 stopni na poludnie produkuje mniej');
+});
+
+test('profile PVGIS nie dostaja podwojnej straty na falowniku', () => {
+  assert.equal(sprawnoscFalownikaProfilu('odniesienia'), DOMYSLNE.sprawnoscFalownika);
+  assert.equal(sprawnoscFalownikaProfilu('warszawa'), 1);
 });

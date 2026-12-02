@@ -115,20 +115,56 @@ for (const d of dniCieple) {
 }
 const bytowyDobowo = ksztaltBytowy.reduce((a, b) => a + b, 0);
 
-/** Grzanie to nadwyzka ponad skladnik bytowy, godzina po godzinie, nigdy ujemna. */
+/**
+ * Rozdzial na skladnik bytowy i grzewczy.
+ *
+ * W dni cieple (powyzej progu grzewczego) ogrzewanie nie pracuje - caly zmierzony prad
+ * to skladnik bytowy, razem z realnymi pikami AGD. Bez tego warunku letnie piki (pralka,
+ * piekarnik, zmywarka) bylyby uznane za ogrzewanie, pomnozone przez wysoki letni COP (4,8)
+ * i w wariancie akumulacyjnym przeniesione na noc.
+ *
+ * W dni chlodne grzanie to nadwyzka ponad sredni ksztalt doby z dni cieplych.
+ */
 const grzanie = new Float64Array(GODZIN);
 const bytowy = new Float64Array(GODZIN);
+const jestCieply = new Set(dniCieple);
 for (let d = 0; d < 365; d++) {
   for (let h = 0; h < 24; h++) {
     const i = d * 24 + h;
-    bytowy[i] = Math.min(zuzycieDomu[i], ksztaltBytowy[h]);
-    grzanie[i] = Math.max(0, zuzycieDomu[i] - ksztaltBytowy[h]);
+    if (jestCieply.has(d)) {
+      bytowy[i] = zuzycieDomu[i];
+      grzanie[i] = 0;
+    } else {
+      bytowy[i] = Math.min(zuzycieDomu[i], ksztaltBytowy[h]);
+      grzanie[i] = Math.max(0, zuzycieDomu[i] - ksztaltBytowy[h]);
+    }
   }
 }
 
 const suma = (s) => [...s].reduce((a, b) => a + b, 0);
 const rocznyBytowy = suma(bytowy);
 const roczneGrzanie = suma(grzanie);
+
+/**
+ * Dla archetypu "nieelektryczne" zastepujemy splaszczony skladnik bytowy w dni chlodne
+ * realnymi zmierzonymi dniami cieplymi (z dopasowaniem roboczy / wolny), zeby zachowac
+ * naturalne szczyty AGD przez caly rok zamiast sztucznie plaskiej sredniej.
+ */
+const ciepleRobocze = dniCieple.filter((d) => profile.dzien_wolny[d * 24] === '0');
+const ciepleWolne = dniCieple.filter((d) => profile.dzien_wolny[d * 24] === '1');
+const bytowyRealistyczny = new Float64Array(GODZIN);
+let idxRob = 0;
+let idxWol = 0;
+for (let d = 0; d < 365; d++) {
+  if (jestCieply.has(d)) {
+    for (let h = 0; h < 24; h++) bytowyRealistyczny[d * 24 + h] = zuzycieDomu[d * 24 + h];
+  } else {
+    const wolny = profile.dzien_wolny[d * 24] === '1';
+    const pula = (wolny && ciepleWolne.length) ? ciepleWolne : ciepleRobocze;
+    const zrodlo = wolny ? pula[idxWol++ % pula.length] : pula[idxRob++ % pula.length];
+    for (let h = 0; h < 24; h++) bytowyRealistyczny[d * 24 + h] = zuzycieDomu[zrodlo * 24 + h];
+  }
+}
 
 /**
  * Cieplo dostarczone do domu: to, co pompa wyprodukowala z pradu przy danej temperaturze.
@@ -190,7 +226,7 @@ const ARCHETYPY = [
     id: 'nieelektryczne',
     nazwa: 'Ogrzewanie nieelektryczne (gaz, pellet, węgiel)',
     opis: 'Sam składnik bytowy razem z elektryczną CWU - prąd nie idzie na ogrzewanie.',
-    seria: bytowy,
+    seria: bytowyRealistyczny,
     udzialGrzania: 0,
   },
 ];
@@ -204,7 +240,10 @@ function zakoduj(seria) {
   return { tekst, max };
 }
 
+// pompaCiepla jest czytana wprost z data/profiles.js przez src/domy.js, wiec nie
+// dublujemy jej 17,5 kB w data/domy.js.
 const spakowane = ARCHETYPY.map((a) => {
+  if (a.id === 'pompaCiepla') return { ...a, tekst: null, max: null, roczneKWhNaMWh: 1000 };
   const perMWh = naMWh(a.seria);
   const { tekst, max } = zakoduj(perMWh);
   return { ...a, tekst, max, roczneKWhNaMWh: 1000 };
@@ -231,7 +270,7 @@ export const METODA = {
 };
 
 const SPAKOWANE = {
-${spakowane.map((a) => `  ${a.id}: { max: ${a.max.toFixed(6)}, dane: '${a.tekst}' },`).join('\n')}
+${spakowane.filter((a) => a.tekst).map((a) => `  ${a.id}: { max: ${a.max.toFixed(6)}, dane: '${a.tekst}' },`).join('\n')}
 };
 
 export const ARCHETYPY = ${JSON.stringify(

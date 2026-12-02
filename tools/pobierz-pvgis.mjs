@@ -123,13 +123,26 @@ async function profilLokalizacji(lok) {
     startyear: OD_ROKU, endyear: DO_ROKU, outputformat: 'csv',
   }));
   const lata = parsuj(csv);
-  // Rok z wiosenna zmiana czasu ma 8759 wlasnych godzin - brakujaca uzupelniamy srednia
-  // z sasiadow, zeby siatka pozostala rowna 365 x 24.
-  for (const [, g] of lata) {
-    if (g.length === GODZIN - 1) {
-      const i = g.findIndex((w, k) => k > 0 && w.godzina !== (g[k - 1].godzina + 1) % 24);
-      if (i > 0) g.splice(i, 0, { ...g[i], kWh: (g[i - 1].kWh + g[i].kWh) / 2 });
+  // Pierwszy rok zakresu po przeliczeniu UTC -> CET nie ma 01-01 00:00 (00:00 UTC to 01:00 CET),
+  // a kazdy rok z wiosenna zmiana czasu ma brakujaca godzine 02:00. Obie wypadaja w nocy
+  // (produkcja 0), wiec uzupelniamy je na kanonicznej siatce 365 x 24, zeby pierwszy rok
+  // zakresu nie byl odrzucany.
+  const DNI_MIES = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  for (const [rok, g] of lata) {
+    const r = +rok;
+    if (r < OD_ROKU || r > DO_ROKU || g.length < GODZIN - 2) continue;
+    if (g.length === GODZIN) continue;
+    const mapa = new Map(g.map((w) => [`${w.miesiac}-${w.dzien}-${w.godzina}`, w]));
+    const pelny = [];
+    for (let m = 1; m <= 12; m++) {
+      for (let d = 1; d <= DNI_MIES[m - 1]; d++) {
+        for (let h = 0; h < 24; h++) {
+          const wpis = mapa.get(`${m}-${d}-${h}`);
+          pelny.push(wpis ?? { miesiac: m, dzien: d, godzina: h, kWh: 0 });
+        }
+      }
     }
+    lata.set(rok, pelny);
   }
   const pelne = [...lata.entries()].filter(([, g]) => g.length === GODZIN);
   if (pelne.length < 5) throw new Error(`${lok.id}: tylko ${pelne.length} pelnych lat`);

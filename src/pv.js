@@ -9,6 +9,7 @@
  */
 import profile from '../data/profiles.js';
 import { LOKALIZACJE, UZYSK_NACHYLENIE, ZRODLO, godziny } from '../data/pv.js';
+import { DOMYSLNE } from './engine.js';
 
 export const NACHYLENIE_ODNIESIENIA = ZRODLO.nachylenie;   // 35 stopni, azymut 0
 
@@ -41,6 +42,16 @@ export const PROFILE_PV = [
 /** Godzinowa produkcja na 1 kWp dla wybranego profilu, 8760 wartosci od 1 sierpnia. */
 export function profilPv(id) {
   return id === 'odniesienia' ? profile.pv_per_kwp : godziny(id);
+}
+
+/**
+ * Sprawnosc falownika dla danego profilu produkcji.
+ * Profile PVGIS sa juz liczone po 14% stratach systemu (lacznie z falownikiem AC),
+ * wiec nie mnozymy ich drugi raz przez sprawnoscFalownika. Dla zmierzonego profilu
+ * domu odniesienia zostaje skalibrowane 0,97 z DOMYSLNE.
+ */
+export function sprawnoscFalownikaProfilu(id) {
+  return id === 'odniesienia' ? DOMYSLNE.sprawnoscFalownika : 1;
 }
 
 const uzysk = (nachylenie, orientacja) => {

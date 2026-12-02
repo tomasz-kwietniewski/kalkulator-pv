@@ -116,11 +116,11 @@ export function symuluj(p, profile) {
     cRate = DOMYSLNE.cRate,
     sprawnoscFalownika = DOMYSLNE.sprawnoscFalownika,
     poborWlasnyW = DOMYSLNE.poborWlasnyW,
-    trybStrefowy = false,
     maskaStrefy = null,
     ladowanieZSieci = DOMYSLNE.ladowanieZSieci,
     docelowyPoziomZSieci = DOMYSLNE.docelowyPoziomZSieci,
     godzinDopelniania = DOMYSLNE.godzinDopelniania,
+    bezMiesiecy = false,
   } = p;
 
   const orient = ORIENTACJE[orientacja] ?? ORIENTACJE.poludnie;
@@ -138,7 +138,6 @@ export function symuluj(p, profile) {
   const imp = new Float64Array(n);
   const eksp = new Float64Array(n);
   const poborWlasnyKWh = (magazynKWh > 0 || kWp > 0) ? poborWlasnyW / 1000 : 0;
-  const strefaTania = trybStrefowy ? maskaStrefy : null;
   const oknoDopelniania = (ladowanieZSieci && maskaStrefy)
     ? oknoPrzedDrogaStrefa(maskaStrefy, godzinDopelniania) : null;
   const progDopelniania = pojemnosc * 0.15;
@@ -165,13 +164,7 @@ export function symuluj(p, profile) {
         stratyMagazynu += ladowane * (1 - sprLad);
         nadwyzka -= ladowane;
       }
-      // Tryb strefowy: w taniej strefie nie ruszamy magazynu, tylko kupujemy tania energie
-      // z sieci, a magazyn zostawiamy na godziny drogie. Falowniki hybrydowe maja taka
-      // funkcje i przy taryfie strefowej ma ona realne znaczenie - u Tomasza widac ja
-      // w danych: 78% importu przypada na tania strefe, podczas gdy rozladowywanie
-      // "kiedy popadnie" dawaloby 63%.
-      const wstrzymaj = trybStrefowy && strefaTania && strefaTania[h] === 1;
-      if (niedobor > 0 && soc > 0 && !wstrzymaj) {
+      if (niedobor > 0 && soc > 0) {
         const dostepne = soc * sprRozlad;
         const oddane = Math.min(niedobor, mocMagazynu, dostepne);
         soc -= oddane / sprRozlad;
@@ -217,7 +210,9 @@ export function symuluj(p, profile) {
     autokonsumpcja, samowystarczalnosc,
     energiaWMagazynieNaKoniec: soc,
     imp, eksp,
-    miesiace: agregujMiesiacami(profile, pvBaza, skalaPv, skalaDomu, skalaAuta, imp, eksp),
+    miesiace: bezMiesiecy
+      ? null
+      : agregujMiesiacami(profile, pvBaza, skalaPv, skalaDomu, skalaAuta, imp, eksp),
   };
 }
 
@@ -234,7 +229,7 @@ export function symuluj(p, profile) {
  */
 export function krzywaMagazynu(p, profile, pojemnosci) {
   return pojemnosci.map((magazynKWh) => {
-    const w = symuluj({ ...p, magazynKWh }, profile);
+    const w = symuluj({ ...p, magazynKWh, bezMiesiecy: true }, profile);
     return {
       magazynKWh,
       autokonsumpcja: w.autokonsumpcja,

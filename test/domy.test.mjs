@@ -66,10 +66,18 @@ test('zima wyzej niz lato - i tym mocniej, im wiecej grzania jest elektryczne', 
   assert.ok(zimaDoLata('elektryczneBezposrednie') > zimaDoLata('pompaCiepla'));
 });
 
-test('ogrzewanie akumulacyjne przenosi dobe na noc - i to jest cala jego tresc', () => {
+test('ogrzewanie akumulacyjne przenosi dobe na noc - ale nie halucynuje grzania latem', () => {
   const d = doba(profilZuzycia('elektryczneAkumulacyjne'));
   const noc = [22, 23, 0, 1, 2, 3, 4, 5].reduce((a, h) => a + d[h], 0);
   assert.ok(noc / suma(d) > 0.7, `w nocy tylko ${(100 * noc / suma(d)).toFixed(0)}% doby`);
+
+  // W sierpniu (pierwsze 31 dni) grzania praktycznie nie ma - udzial nocy ma zostac domowy,
+  // a nie skoczyc ponad 60% przez przerzucanie letnich pikow AGD na noc.
+  const sierpien = profilZuzycia('elektryczneAkumulacyjne').slice(0, 31 * 24);
+  const dSierp = doba(sierpien);
+  const nocSierp = [22, 23, 0, 1, 2, 3, 4, 5].reduce((a, h) => a + dSierp[h], 0);
+  assert.ok(nocSierp / suma(dSierp) < 0.35,
+    `w sierpniu az ${(100 * nocSierp / suma(dSierp)).toFixed(1)}% zuzycia w nocy`);
 
   const dPompa = doba(profilZuzycia('pompaCiepla'));
   const nocPompa = [22, 23, 0, 1, 2, 3, 4, 5].reduce((a, h) => a + dPompa[h], 0);
