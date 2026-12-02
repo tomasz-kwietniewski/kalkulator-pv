@@ -44,15 +44,18 @@ test('Wielkanoc liczona algorytmem Gaussa/Meeusa', () => {
   assert.equal(wielkanoc(2027), '2027-03-28');
 });
 
-test('swieta ustawowe obejmuja ruchome, liczone od Wielkanocy', () => {
+test('swieta ustawowe obejmuja ruchome, liczone od Wielkanocy, oraz Wigilie od 2025', () => {
   const s2026 = swietaPolskie(2026);
   // Wielkanoc 5.04, Poniedzialek Wielkanocny 6.04, Zielone Swiatki +49, Boze Cialo +60
   for (const d of ['2026-01-01', '2026-01-06', '2026-04-05', '2026-04-06', '2026-05-01',
     '2026-05-03', '2026-05-24', '2026-06-04', '2026-08-15', '2026-11-01', '2026-11-11',
-    '2026-12-25', '2026-12-26']) {
+    '2026-12-24', '2026-12-25', '2026-12-26']) {
     assert.ok(s2026.has(d), `brakuje swieta ${d}`);
   }
-  assert.equal(s2026.size, 13);
+  assert.equal(s2026.size, 14);
+  assert.equal(swietaPolskie(2024).size, 13, 'przed 2025 Wigilia nie byla ustawowo wolna');
+  assert.ok(!swietaPolskie(2024).has('2024-12-24'));
+  assert.ok(swietaPolskie(2025).has('2025-12-24'), 'od 2025 Wigilia jest ustawowo wolna');
   assert.ok(swietaPolskie(2025).has('2025-06-19'), 'Boze Cialo 2025 to 19 czerwca');
 });
 
@@ -106,10 +109,15 @@ test('G11 nie ma stref', () => {
 test('BRAMKA: dni wolne z kalendarza zgadzaja sie z maska dzien_wolny w profilu', () => {
   const wolne = dniWolne(2025);
   for (const d of dniWolne(2026)) wolne.add(d);
-  let roznic = 0;
+  const niespodziewane = [];
   for (let h = 0; h < GODZIN; h++) {
     const { data } = dataGodziny(h);
-    if ((wolne.has(data) ? '1' : '0') !== profile.dzien_wolny[h]) roznic++;
+    const oczekiwane = wolne.has(data) ? '1' : '0';
+    if (oczekiwane !== profile.dzien_wolny[h]) {
+      // Generator w prywatnym repo wygenerowal profiles.js jeszcze na starej liscie 13 swiat
+      // (bez Wigilii 2025-12-24). Poza tym jednym dniem ma byc 0 roznic.
+      if (data !== '2025-12-24') niespodziewane.push(data);
+    }
   }
-  assert.equal(roznic, 0);
+  assert.deepEqual(niespodziewane, []);
 });

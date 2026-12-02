@@ -100,3 +100,38 @@ test('rachunek roczny rozklada sie na skladniki i oplaty stale nie znikaja', () 
   console.log(`\n  G12w bez PV: ${bez.brutto.toFixed(0)} zl | z PV i magazynem: ` +
     `${zPv.brutto.toFixed(0)} zl | roznica ${(bez.brutto - zPv.brutto).toFixed(0)} zl/rok\n`);
 });
+
+test('depozyt prosumencki nie dostaje podwojnego VAT w rachunku rocznym', () => {
+  // 1000 kWh importu, 1000 kWh eksportu po RCE = 200 zl/MWh netto -> depozyt = 200 * 1,23 = 246 zl.
+  // Rachunek brutto ma spasc dokladnie o 246 zl, a nie o 246 * 1,23 = 302,58 zl.
+  const imp = new Float64Array(8760);
+  const eksp = new Float64Array(8760);
+  imp[0] = 1000;
+  eksp[12] = 1000;
+  const staleRce = new Array(8760).fill(200);
+  const wynik = { imp, eksp, zuzycie: 2000 };
+
+  const bezDep = rachunekRoczny(wynik, null, 'G11', { rce: staleRce, netBilling: false });
+  const zDep = rachunekRoczny(wynik, null, 'G11', { rce: staleRce, netBilling: true });
+
+  assert.ok(Math.abs(zDep.depozyt - 246) < 0.01);
+  assert.ok(Math.abs((bezDep.brutto - zDep.brutto) - zDep.depozyt) < 0.01,
+    `depozyt ${zDep.depozyt.toFixed(2)} obnizyl rachunek o ${(bezDep.brutto - zDep.brutto).toFixed(2)}`);
+});
+
+test('oplata mocowa zalezy od poboru z sieci, a nie calkowitego zuzycia domu', () => {
+  // Dom zuzywa 3500 kWh, ale z sieci pobiera tylko 1000 kWh -> prog <= 1200 kWh (10,31 zl/mc),
+  // a nie najwyzszy > 2800 kWh (24,05 zl/mc).
+  const imp = new Float64Array(8760);
+  imp[0] = 1000;
+  const wynikMalyImport = { imp, eksp: new Float64Array(8760), zuzycie: 3500 };
+  const impDuzy = new Float64Array(8760);
+  impDuzy[0] = 3500;
+  const wynikDuzyImport = { imp: impDuzy, eksp: new Float64Array(8760), zuzycie: 3500 };
+
+  const rMaly = rachunekRoczny(wynikMalyImport, null, 'G11', { netBilling: false });
+  const rDuzy = rachunekRoczny(wynikDuzyImport, null, 'G11', { netBilling: false });
+  const roznicaStalych = rDuzy.oplatyStaleNetto - rMaly.oplatyStaleNetto;
+  assert.ok(Math.abs(roznicaStalych - 12 * (24.05 - 10.31)) < 0.01,
+    `roznica oplat stalych ${roznicaStalych.toFixed(2)} zamiast ${(12 * (24.05 - 10.31)).toFixed(2)}`);
+});

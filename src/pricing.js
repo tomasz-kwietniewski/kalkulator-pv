@@ -263,19 +263,25 @@ export function depozytProsumencki(eksp, rce) {
 /**
  * Pelny rachunek roczny brutto.
  *
- * Depozyt pomniejsza koszt ENERGII, nie calego rachunku - to czesta pomylka.
- * Nadwyzka depozytu ponad koszt energii przechodzi dalej i tu ja tylko raportujemy.
+ * Depozyt pomniejsza koszt ENERGII brutto (bo sam jest juz powiekszony o wspolczynnik
+ * 1,23 odpowiadajacy stawce VAT), nie dystrybucji ani oplat stalych. Oplata mocowa
+ * zalezy od rocznego poboru Z SIECI (wskazan licznika OSD), a nie calkowitego zuzycia
+ * domu przed autokonsumpcja.
  */
 export function rachunekRoczny(wynik, maska, grupa, opcje = {}) {
   const { rce = null, dynamiczna = false, czapka = DYNAMICZNA.czapka, netBilling = true,
     operator = DOMYSLNY_OPERATOR } = opcje;
   const imp = kosztImportu(wynik.imp, maska, grupa, { rce, dynamiczna, czapka, operator });
-  const stale = oplatyStaleNetto(grupa, wynik.zuzycie, operator);
+  const stale = oplatyStaleNetto(grupa, imp.kWh, operator);
   const depozyt = netBilling && rce ? depozytProsumencki(wynik.eksp, rce) : 0;
 
-  const energiaPoDepozycie = Math.max(0, imp.energiaNetto - depozyt);
-  const depozytNiewykorzystany = Math.max(0, depozyt - imp.energiaNetto);
-  const netto = energiaPoDepozycie + imp.dystrybucjaNetto + stale;
+  // Depozyt ma juz w sobie ustawowy wspolczynnik 1,23, wiec rozliczamy go wobec
+  // energii BRUTTO (bez ponownego mnozenia przez VAT).
+  const energiaBrutto = imp.energiaNetto * VAT;
+  const energiaPoDepozycieBrutto = Math.max(0, energiaBrutto - depozyt);
+  const depozytNiewykorzystany = Math.max(0, depozyt - energiaBrutto);
+  const brutto = energiaPoDepozycieBrutto + (imp.dystrybucjaNetto + stale) * VAT;
+  const netto = brutto / VAT;
 
   return {
     grupa,
@@ -288,6 +294,6 @@ export function rachunekRoczny(wynik, maska, grupa, opcje = {}) {
     depozyt,
     depozytNiewykorzystany,
     netto,
-    brutto: netto * VAT,
+    brutto,
   };
 }

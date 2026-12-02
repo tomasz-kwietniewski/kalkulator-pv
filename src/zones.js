@@ -39,21 +39,24 @@ export function wielkanoc(rok) {
   return iso(new Date(Date.UTC(rok, miesiac - 1, dzien)));
 }
 
-/** Swieta o stalej dacie (MM-DD). */
+/** Swieta o stalej dacie (MM-DD). Wigilia (12-24) jest ustawowo wolna od 2025 r. */
 const STALE_SWIETA = ['01-01', '01-06', '05-01', '05-03', '08-15', '11-01', '11-11',
   '12-25', '12-26'];
 
 /**
  * Polskie swieta ustawowo wolne od pracy. Ruchome licza sie od Wielkanocy:
  * Poniedzialek Wielkanocny +1, Zielone Swiatki +49, Boze Cialo +60.
+ * Od 2025 r. (Dz.U. 2024 poz. 1965) dniem ustawowo wolnym jest takze Wigilia (24 grudnia).
  */
 export function swietaPolskie(rok) {
   const w = zUTC(wielkanoc(rok));
   const odWielkanocy = (dni) => iso(new Date(w.getTime() + dni * DZIEN));
-  return new Set([
+  const lista = [
     ...STALE_SWIETA.map((md) => `${rok}-${md}`),
     iso(w), odWielkanocy(1), odWielkanocy(49), odWielkanocy(60),
-  ]);
+  ];
+  if (rok >= 2025) lista.push(`${rok}-12-24`);
+  return new Set(lista);
 }
 
 /** Soboty, niedziele i swieta - w G12w cala taka doba jest tania. */
