@@ -58,6 +58,12 @@ ich z `zones.js` dałoby test, który porównuje kod z samym sobą. Bramką jest
 (30.09/1.10 i 31.03/1.04). Materiałem z generatora zostaje maska `dzien_wolny` - ona
 jest niezależna i nadal porównywana godzina po godzinie.
 
+**Wigilia (24.12) od 2025 r. jest dniem ustawowo wolnym od pracy** (Dz.U. 2024 poz. 1965):
+`src/zones.js` uwzględnia `12-24` dla `rok >= 2025` (14 świąt). Maska `dzien_wolny`
+w wygenerowanym wcześniej `data/profiles.js` ma jeszcze starą listę 13 świąt (brak `2025-12-24`),
+więc test bramkowy w `test/zones.test.mjs` pilnuje, że jedyną rozbieżnością jest 24 h Wigilii.
+Przy kolejnym uruchomieniu generatora w prywatnym `zuzycie-pradu` warto dodać 24 grudnia.
+
 **Otwarte, do sprawdzenia na fakturze:** ta sama taryfa mówi, że zegary sterujące
 w układach pomiarowych „ustawia się według czasu zimowego i nie zmienia się w okresie
 obowiązywania czasu letniego", chyba że licznik potrafi utrzymać godziny stref sam.
@@ -129,14 +135,19 @@ bez grzania), a grzanie to nadwyżka ponad ten kształt, godzina po godzinie.
 Rzeczy, które trzeba przy tym trzymać w głowie:
 
 - **Próg grzewczy jest słabo określony.** Wyszedł 15,5°C, ale 15,0-16,5°C tłumaczy dane
-  praktycznie tak samo (R² 0,555). `METODA.progOd` i `progDo` są w danych właśnie po to,
+  praktycznie tak samo (R² 0,553). `METODA.progOd` i `progDo` są w danych właśnie po to,
   żeby nie chwalić się precyzją, której nie ma.
+- **W dni ciepłe (`tempDobowa > prog`) grzanie jest zerowe.** Wcześniejsza wersja liczyła
+  `max(0, zuzycie - srednia)` na całym roku, co kwalifikowało letnie piki AGD jako grzanie,
+  mnożyło je przez letni COP (4,8) i w wariancie akumulacyjnym przerzucało na noc (62% sierpnia
+  w nocy!). Dziś dni ciepłe zostają w całości w składniku bytowym, a dla `nieelektryczne` dni
+  chłodne korzystają z realnych profili dni ciepłych (roboczy/wolny), żeby nie spłaszczać pików.
 - **Nie modelujemy załamania COP przy mrozie.** Plan zakładał, że będzie widoczne, ale
   w zmierzonym roku nadwyżka na stopień jest podobna przy -10°C i przy +8°C. Przeliczenie
   prądu na ciepło idzie przez model COP (ułamek Carnota, zasilanie 35°C, SCOP wychodzi
-  3,86) i to jest **założenie, nie pomiar** - tak też jest opisane w README.
+  3,71) i to jest **założenie, nie pomiar** - tak też jest opisane w README.
 - **Wariant akumulacyjny jest najważniejszym wynikiem tego etapu**: przeniesienie grzania
-  na noc zbija autokonsumpcję z 70% na 47% i wydłuża zwrot z 4,8 do 6,8 roku. Gdyby
+  na noc zbija autokonsumpcję z 67% na 43% i wydłuża zwrot z 4,8 do 6,6 roku. Gdyby
   kiedyś wyszło inaczej, najpierw sprawdzić, czy okno nocne 22-6 nie rozjechało się
   ze strefami taryfowymi.
 - **Wczytany plik użytkownika ma pierwszeństwo przed archetypem** i podpowiedź przy polu
@@ -318,12 +329,13 @@ pozycji osobno**, żeby suma pozycji dalej była dokładnie tym, co pokazuje pol
 
 ## Co wychodzi w sprawie magazynu i dlaczego to zostawiamy
 
-Na profilu domu odniesienia magazyn **wydłuża** czas zwrotu całości (2,9 roku bez
-magazynu, 4,8 roku przy 15,36 kWh), choć podnosi autokonsumpcję z 45% do 70%. Sam magazyn
-zwraca się w ok. 13 latach, najlepiej w okolicach 10 kWh (12,4 roku). Pełna tabela jest
-w `README.md` i była przeliczana 8.09.2026 - po zmianach modelu w etapach 1-6; 14.11.2026 sprawdzona z tym, co pokazuje strona.
+Na profilu domu odniesienia magazyn **wydłuża** czas zwrotu całości (3,1 roku bez
+magazynu, 4,8 roku przy 15,36 kWh), choć podnosi autokonsumpcję z 40% do 67%. Sam magazyn
+zwraca się w ok. 10-11 latach, najlepiej w okolicach 10 kWh (10 lat). Pełna tabela jest
+w `README.md` i była przeliczana po poprawkach modelu (podwójny VAT na depozycie,
+brak podwójnej korekty orientacji na profilu zmierzonym, dekompozycja bez letniego grzania).
 Liczby biorą się z konfiguracji domyślnej strony: 9 kWp, 11 MWh, G12w u PGE, dach
-południowy wschód/zachód 35°, profil zmierzony.
+bez dodatkowej korekty orientacji (`poludnie`, 35°), profil zmierzony.
 
 To wynik kontrintuicyjny i przy każdej zmianie modelu warto sprawdzić, czy nadal wychodzi.
 Nie wygładzać go: kalkulator ma odpowiadać, a nie sprzedawać magazyn. Sekcja 4 mówi wprost,

@@ -35,12 +35,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/configure-pages@v6
-      # CLAUDE.md to instrukcje dla agenta, nie czesc strony - bez tego kroku byl
-      # publikowany pod adresem kalkulatora razem z reszta katalogu (path: .).
-      - name: Bez plikow roboczych na stronie
-        run: rm -f CLAUDE.md
+      # Biala lista zasobow strony: na produkcje trafia wylacznie aplikacja statyczna,
+      # bez CLAUDE.md, README.md, testow (w tym profiles_raw.json) ani narzedzi z tools/.
+      - name: Zlozenie katalogu strony (_site)
+        run: |
+          mkdir -p _site
+          cp index.html CNAME _site/
+          cp -r src data _site/
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: .
+          path: _site
       - id: deployment
         uses: actions/deploy-pages@v5

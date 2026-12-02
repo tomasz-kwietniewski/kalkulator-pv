@@ -28,24 +28,24 @@ niewygodna i dlatego warto ją mieć wprost:
 
 | Pojemność | Autokonsumpcja | Oddane do sieci | Zwrot całości | Zwrot samego magazynu |
 |---|---|---|---|---|
-| brak | 45% | 4 577 kWh | 2,9 roku | - |
-| 5,12 kWh | 56% | 3 612 kWh | 3,8 roku | 13,0 roku |
-| 10,24 kWh | 64% | 2 945 kWh | 4,3 roku | 12,4 roku |
-| 15,36 kWh | 70% | 2 467 kWh | 4,8 roku | 13,2 roku |
-| 20,48 kWh | 73% | 2 200 kWh | 5,3 roku | 14,3 roku |
+| brak | 40% | 5 257 kWh | 3,1 roku | - |
+| 5,12 kWh | 52% | 4 231 kWh | 3,8 roku | 10,2 roku |
+| 10,24 kWh | 60% | 3 482 kWh | 4,3 roku | 10 lat |
+| 15,36 kWh | 67% | 2 946 kWh | 4,8 roku | 10,8 roku |
+| 20,48 kWh | 70% | 2 625 kWh | 5,3 roku | 11,8 roku |
 
-(9 kWp, zużycie 11 MWh, taryfa G12w, ceny sprzętu ze sklepu producenta z sierpnia 2026
-plus montaż, zaokrąglone do 100 zł, magazyn z modułów 5,12 kWh, ulga 12%, wzrost cen
-energii 4% rocznie, bez zasilania awaryjnego)
+(9 kWp, zużycie 11 MWh, taryfa G12w, profil zmierzony bez dodatkowej korekty orientacji,
+ceny sprzętu ze sklepu producenta z sierpnia 2026 plus montaż, zaokrąglone do 100 zł,
+magazyn z modułów 5,12 kWh, ulga 12%, wzrost cen energii 4% rocznie, bez zasilania awaryjnego)
 
-Magazyn robi dokładnie to, czego się po nim spodziewamy: podnosi autokonsumpcję z 45%
-do niemal 70% i zatrzymuje w domu ponad 2 000 kWh rocznie, które inaczej poszłyby do
+Magazyn robi dokładnie to, czego się po nim spodziewamy: podnosi autokonsumpcję z 40%
+do 67% i zatrzymuje w domu ponad 2 300 kWh rocznie, które inaczej poszłyby do
 sieci za ułamek ceny. Ale **wydłuża czas zwrotu całej inwestycji**, bo kosztuje więcej,
 niż oszczędza. Kupuje się nim niezależność od sieci i zasilanie awaryjne, a nie szybszy
 zwrot. Kalkulator mówi to wprost, zamiast chować za jedną sumaryczną liczbą.
 
 Widać też, że sam magazyn wypada najlepiej w okolicach **10 kWh** - mniejszy nie zdąży
-się nasycić przez dobę, większy stoi pusty przez większość roku. A powyżej ok. 22,5 kWh
+się nasycić przez dobę, większy stoi pusty przez większość roku. A powyżej ok. 25 kWh
 każde kolejne 2,5 kWh pojemności podnosi autokonsumpcję o mniej niż punkt procentowy.
 
 ## Jak sprawdzono, że nie zmyśla
@@ -133,9 +133,10 @@ bez adresu, numerów PPE, kwot faktur i numerów seryjnych.
 
   Kluczowe jest jednak co innego: **dotacja liczy się od pozycji „magazyn", a nie od kwoty
   łącznej**. Wykonawca może wycenić niżej fotowoltaikę z falownikiem, a wyżej magazyn,
-  i przy tej samej sumie dotacja wyjdzie większa. Dokładnie to widać na fakturze za
-  instalację odniesienia: oferta podawała 50 000 zł za całość, faktura rozpisała 16 750 zł
-  na PV z montażem i 32 750 zł na magazyn. Dlatego kalkulator radzi **porównywać oferty
+  i przy tej samej sumie dotacja wyjdzie większa. Dokładnie ten mechanizm było widać na
+  fakturze za instalację odniesienia, gdzie przy jednej cenie łącznej w ofercie pozycja
+  magazynu była na fakturze mniej więcej dwukrotnością ceny sklepowej sprzętu, a część PV
+  odpowiednio niższa. Dlatego kalkulator radzi **porównywać oferty
   po kwocie łącznej**, a cenę magazynu za kWh podaje obok jako punkt odniesienia, nie
   jako kryterium wyboru. Mówi też wprost o efekcie cenowym dopłat: tam, gdzie jest
   dofinansowanie, stawki rosną i część dotacji zostaje u wykonawcy.
@@ -242,28 +243,29 @@ Zmierzony rok domu odniesienia rozkładamy na dwa składniki, regresją zużycia
 względem temperatury (Open-Meteo ERA5 dla tego samego roku):
 
 - **próg grzewczy wyszedł z danych na 15,5°C**, ale jest słabo określony - progi od 15,0
-  do 16,5°C tłumaczą dane praktycznie tak samo dobrze, a R² całej regresji to 0,555.
+  do 16,5°C tłumaczą dane praktycznie tak samo dobrze, a R² całej regresji to 0,553.
   Podajemy to wprost, zamiast udawać precyzję;
-- **składnik bytowy: 6 509 kWh rocznie** (kształt doby wzięty z dni ciepłych, bo tylko
-  wtedy widać sam dom bez grzania), **składnik grzewczy: 4 943 kWh prądu**.
+- **składnik bytowy: 7 210 kWh rocznie** (w dni ciepłe cały zmierzony prąd zostaje
+  składnikiem bytowym bez ucinania szczytów AGD), **składnik grzewczy: 4 242 kWh prądu**
+  (wyłącznie w dni chłodniejsze niż próg grzewczy).
 
 Z tego powstają cztery warianty do wyboru:
 
 | Wariant | Ogrzewanie w rocznym zużyciu | Autokonsumpcja przy 9 kWp i 15,36 kWh | Zwrot |
 |---|---|---|---|
-| Pompa ciepła (profil zmierzony) | 43% | 70% | 4,8 roku |
-| Ogrzewanie elektryczne bez pompy | 75% | 65% | 5 lat |
-| Ogrzewanie elektryczne akumulacyjne (nocne) | 75% | **47%** | **6,8 roku** |
-| Ogrzewanie nieelektryczne (gaz, pellet, węgiel) | 0% | 77% | 4,5 roku |
+| Pompa ciepła (profil zmierzony) | 37% | 67% | 4,8 roku |
+| Ogrzewanie elektryczne bez pompy | 69% | 55% | 5,3 roku |
+| Ogrzewanie elektryczne akumulacyjne (nocne) | 69% | **43%** | **6,6 roku** |
+| Ogrzewanie nieelektryczne (gaz, pellet, węgiel) | 0% | 72% | 4,5 roku |
 
-Najciekawszy jest wiersz trzeci: **ogrzewanie akumulacyjne obniża autokonsumpcję z 70%
-na 47% i wydłuża zwrot o dwa lata**, bo prąd idzie nocą, kiedy fotowoltaika nie pracuje.
-Sam rachunek bez instalacji jest za to najniższy z całej czwórki (9 007 zł wobec 11 205),
+Najciekawszy jest wiersz trzeci: **ogrzewanie akumulacyjne obniża autokonsumpcję z 67%
+na 43% i wydłuża zwrot o niemal dwa lata**, bo prąd idzie nocą, kiedy fotowoltaika nie pracuje.
+Sam rachunek bez instalacji jest za to najniższy z całej czwórki (9 202 zł wobec 11 198),
 bo całe grzanie wpada w tanią strefę.
 
 **Czego ta rekonstrukcja nie wie:** przeliczenie prądu pompy na ciepło opiera się na
 modelu COP (ułamek sprawności Carnota, zasilanie 35°C), z którego wychodzi sezonowy COP
-3,9. To założenie, nie pomiar. W zmierzonym roku **nie widać przyspieszenia zużycia przy
+3,7. To założenie, nie pomiar. W zmierzonym roku **nie widać przyspieszenia zużycia przy
 mrozie** - nadwyżka na stopień jest podobna przy -10°C i przy +8°C - więc nie modelujemy
 załamania COP, choć teoria by je przewidywała.
 
